@@ -65,8 +65,30 @@ PARAMS = {
     # sweep over RGB / Lab thresholds +- skin rejection on 50 + 50 images (seed 1).
     "colour_tight": {"space": "lab", "T": 30.0, "skin_T": None},
 
-    # Partial total dermoscopy score (eq. 1 without the D term)
-    "tds_weights": {"A": 1.3, "B": 0.1, "C": 0.5},
+    # D: dermoscopic structures (Section 4.4)
+    # 4.4.1 pigment network: Laws masks on 20 x 20 greyscale blocks
+    "laws_L": (1, 2, 1),
+    "laws_E": (-1, 2, -1),
+    "network_TL1": 90_000,          # WL > TL1
+    "network_TL2": 90_000,          # WE > TL2
+    "network_TL3": 45,              # mean R > TL3
+    "network_TL4": 55,              # (mean R + mean G) / 2 > TL4
+    "network_min_frac": 0.10,       # NOT in the paper: lesion has a network if >= 10 % of blocks do
+    # 4.4.2 blue-white veil (Fig. 10 tree on lesion-average colour)
+    "veil_F3": 0.2,                 # F3 = B / (R + G + B) must be > 0.2
+    "veil_F10_hi": -30,             # F10 = R_lesion - R_skin must be <= -30 ...
+    "veil_F10_lo": -180,            # ... and > -180
+    "skin_ring": (5, 20),           # skin = ring 5..20 px outside the lesion
+    # 4.4.3 geometry classifier (Fig. 12)
+    "fd_box_sizes": (2, 4, 8, 16, 32, 64),
+    "geom_S1": 0.85, "geom_AI_3": 0.4,     # S1 > 0.85 and AI > 0.4   -> 3
+    "geom_S2": 0.85, "geom_AI_2": 0.55,    # S2 < 0.85 and AI > 0.55  -> 2
+    "geom_fd": 1.0,                        # fd > 1                   -> 2, else 0
+
+    # Total dermoscopy score, eq. (1), and the paper's cut-offs
+    "tds_weights": {"A": 1.3, "B": 0.1, "C": 0.5, "D": 0.5},
+    "tds_benign_below": 4.75,       # TDS < 4.75 benign
+    "tds_malignant_above": 5.45,    # TDS > 5.45 melanoma; in between suspicious
 }
 
 
@@ -184,6 +206,7 @@ def load_lesion(isic_id: str, method: str = DEFAULT_METHOD, params: dict = PARAM
 
     Returns a dict with:
       image  : RGB uint8, resized to ``work_max_side`` and median filtered (11 x 11)
+      image_raw : the same image before the median filter (used for pigment network)
       mask   : bool, same size, largest component with holes filled
       label  : 'benign' | 'malignant' | None (not in the benign/malignant set)
       scale  : resize factor applied to the preprocessed image
@@ -208,6 +231,8 @@ def load_lesion(isic_id: str, method: str = DEFAULT_METHOD, params: dict = PARAM
     # Mask may come at a different resolution: resize straight to the image size.
     mask = cv2.resize(raw_mask, (new_w, new_h), interpolation=cv2.INTER_LINEAR) > 127
 
+    # Unfiltered copy: the 11 x 11 median would wipe out fine pigment-network texture.
+    raw_rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     bgr = cv2.medianBlur(bgr, params["median_ksize"])
     mask = largest_component_filled(mask)
     if not mask.any():
@@ -216,6 +241,7 @@ def load_lesion(isic_id: str, method: str = DEFAULT_METHOD, params: dict = PARAM
     return {
         "isic_id": isic_id,
         "image": cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB),
+        "image_raw": raw_rgb,
         "mask": mask,
         "label": load_labels().get(isic_id),
         "scale": scale,

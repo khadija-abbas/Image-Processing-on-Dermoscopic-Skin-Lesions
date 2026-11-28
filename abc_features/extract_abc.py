@@ -1,4 +1,4 @@
-"""Step 6: extract A, B, C for every image that has a mask and write one CSV.
+"""Step 6: extract A, B, C (and D) for every image that has a mask and write one CSV.
 
     python extract_abc.py                         # all images, ensemble masks
     python extract_abc.py --limit 50              # quick test
@@ -23,9 +23,18 @@ import pandas as pd
 from abcfeat.asymmetry import asymmetry
 from abcfeat.border import border
 from abcfeat.colour import colour
+from abcfeat.structures import structures
 from abcfeat.utils import DEFAULT_METHOD, OUTPUT_DIR, PARAMS, list_ids, load_lesion
 
-FIRST_COLS = ["isic_id", "label", "method", "A", "B", "C", "C_tight", "TDS_ABC", "TDS_ABC_tight"]
+FIRST_COLS = ["isic_id", "label", "method", "A", "B", "C", "C_tight", "D",
+              "TDS", "TDS_class", "TDS_ABC", "TDS_ABC_tight"]
+
+
+def tds_class(tds: float, params: dict = PARAMS) -> str:
+    """Paper's reading of the full TDS: benign < 4.75 <= suspicious <= 5.45 < melanoma."""
+    if tds < params["tds_benign_below"]:
+        return "benign"
+    return "melanoma" if tds > params["tds_malignant_above"] else "suspicious"
 
 
 def extract_one(args):
@@ -36,9 +45,12 @@ def extract_one(args):
         a = asymmetry(d["image"], d["mask"])
         b = border(d["image"], d["mask"])
         c = colour(d["image"], d["mask"])
+        s = structures(d["image"], d["mask"], d["image_raw"])
         w = PARAMS["tds_weights"]
+        tds = w["A"] * a["A"] + w["B"] * b["B"] + w["C"] * c["C"] + w["D"] * s["D"]
         row = {"isic_id": isic_id, "label": d["label"], "method": method,
-               "A": a["A"], "B": b["B"], "C": c["C"], "C_tight": c.get("C_tight"),
+               "A": a["A"], "B": b["B"], "C": c["C"], "C_tight": c.get("C_tight"), "D": s["D"],
+               "TDS": tds, "TDS_class": tds_class(tds),
                "TDS_ABC": w["A"] * a["A"] + w["B"] * b["B"] + w["C"] * c["C"],
                "TDS_ABC_tight": (w["A"] * a["A"] + w["B"] * b["B"] + w["C"] * c["C_tight"]
                                  if "C_tight" in c else None),
@@ -46,6 +58,7 @@ def extract_one(args):
         row.update({f"A_{k}": v for k, v in a.items() if k != "A"})
         row.update({f"B_{k}": v for k, v in b.items() if k != "B"})
         row.update({f"C_{k}": v for k, v in c.items() if k not in ("C", "C_tight")})
+        row.update({f"D_{k}": v for k, v in s.items() if k != "D"})
         return row, None
     except Exception as e:  # keep going; log the failure
         return None, {"isic_id": isic_id, "method": method, "error": repr(e),

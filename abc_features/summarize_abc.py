@@ -1,10 +1,12 @@
 """One-page visual summary of output/abc_features_<method>.csv.
 
 Panels:
-  1-4  how A, B, C and C_tight are spread in benign vs malignant lesions
-       (% of each group, so the 1,639 benign and 193 malignant are comparable)
-  5    the combined score TDS_ABC = 1.3A + 0.1B + 0.5C with two cut-offs
-  6    AUC of each score and of the most useful raw measures
+  top     how A, B, C, C_tight (and D, if extracted) are spread in benign vs
+          malignant lesions (% of each group, so 1,639 benign and 193
+          malignant are comparable)
+  bottom  the total score (TDS = 1.3A + 0.1B + 0.5C + 0.5D, or TDS_ABC
+          without D) with cut-offs, and the AUC of each score and of the
+          most useful raw measures
 
     python summarize_abc.py                 # ensemble
     python summarize_abc.py --method selected
@@ -25,6 +27,11 @@ BENIGN, MALIGNANT = "#2a78d6", "#eb6834"      # validated categorical slots 1, 2
 INK, INK2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 
 AUC_FEATURES = [
+    ("TDS", "TDS (A, B, C, D) paper formula", "score"),
+    ("D", "D  structures", "score"),
+    ("D_veil_F10", "lesion red minus skin red (veil F10)", "raw"),
+    ("D_fd", "fractal dimension of border", "raw"),
+    ("D_AI", "asymmetry index (mirror XOR)", "raw"),
     ("TDS_ABC_tight", "TDS (A, B, C_tight)", "score"),
     ("TDS_ABC", "TDS (A, B, C)", "score"),
     ("A", "A  asymmetry", "score"),
@@ -43,6 +50,12 @@ def auc(y, s):
     s = np.asarray(s, float)
     p, n = s[y], s[~y]
     return ((p[:, None] > n[None]).sum() + 0.5 * (p[:, None] == n[None]).sum()) / (len(p) * len(n))
+
+
+def auc_dir(y, s):
+    """(AUC as a separation strength >= 0.5, True if the measure is LOWER in melanoma)."""
+    a = auc(y, s)
+    return (a, False) if a >= 0.5 else (1 - a, True)
 
 
 def style(ax):
@@ -81,26 +94,30 @@ def main():
     y = (df["label"] == "malignant").to_numpy()
     nb, nm = int((~y).sum()), int(y.sum())
 
-    fig = plt.figure(figsize=(17, 11), facecolor=SURFACE)
-    gs = fig.add_gridspec(2, 4, height_ratios=[1, 1.15], hspace=0.5, wspace=0.28)
-    bottom = gs[1, :].subgridspec(1, 2, width_ratios=[1.05, 1], wspace=0.55)
+    has_d = "D" in df.columns and df["D"].notna().all()
+    top_panels = [("A", "A  asymmetry (0-2)",
+                   f"AUC {auc(y, df['A']):.2f} | {np.mean(df.loc[y, 'A'] == 2):.0%} of malignant score 2"),
+                  ("B", "B  border (0-8)",
+                   f"AUC {auc(y, df['B']):.2f} | {np.mean(df['B'] == 0):.0%} of all lesions score 0"),
+                  ("C", "C  colour, paper (0-6)", f"AUC {auc(y, df['C']):.2f}"),
+                  ("C_tight", "C_tight  colour, stricter (0-6)", f"AUC {auc(y, df['C_tight']):.2f}")]
+    if has_d:
+        top_panels.append(("D", "D  structures (0-5)",
+                           f"AUC {auc(y, df['D']):.2f} | {np.mean(df['D'] == 2):.0%} of all lesions score 2"))
 
-    a = df.groupby("label")["A"].mean()
-    grouped_bars(fig.add_subplot(gs[0, 0]), df, "A", "A  asymmetry (0-2)",
-                 f"AUC {auc(y, df['A']):.2f} | 91% of malignant score 2")
-    grouped_bars(fig.add_subplot(gs[0, 1]), df, "B", "B  border (0-8)",
-                 f"AUC {auc(y, df['B']):.2f} | most lesions score 0")
-    grouped_bars(fig.add_subplot(gs[0, 2]), df, "C", "C  colour, paper (0-6)",
-                 f"AUC {auc(y, df['C']):.2f}")
-    ax4 = fig.add_subplot(gs[0, 3])
-    grouped_bars(ax4, df, "C_tight", "C_tight  colour, stricter (0-6)",
-                 f"AUC {auc(y, df['C_tight']):.2f}")
-    ax4.legend(frameon=False, fontsize=9, loc="upper right")
+    fig = plt.figure(figsize=(4.3 * len(top_panels), 11), facecolor=SURFACE)
+    gs = fig.add_gridspec(2, len(top_panels), height_ratios=[1, 1.15], hspace=0.5, wspace=0.3)
+    bottom = gs[1, :].subgridspec(1, 2, width_ratios=[1.05, 1], wspace=0.55)
+    for k, (col, title, sub) in enumerate(top_panels):
+        ax = fig.add_subplot(gs[0, k])
+        grouped_bars(ax, df, col, title, sub)
+    ax.legend(frameon=False, fontsize=9, loc="best")
 
     # --- combined score ---------------------------------------------------
     ax5 = fig.add_subplot(bottom[0])
-    t = df["TDS_ABC"].to_numpy()
-    bins = np.arange(0, 6.01, 0.5)
+    tcol = "TDS" if has_d else "TDS_ABC"
+    t = df[tcol].to_numpy()
+    bins = np.arange(0, np.ceil(t.max() * 2) / 2 + 0.01, 0.5)
     centers = bins[:-1] + 0.25
     for k, (mask, colour, lab) in enumerate(((~y, BENIGN, f"benign (n={nb})"),
                                              (y, MALIGNANT, f"malignant (n={nm})"))):
@@ -113,17 +130,24 @@ def main():
     best = cands[j]
     notes = []
     top = ax5.get_ylim()[1]
-    for thr, name, ls in ((best, "best cut-off here", "-"), (4.75, "paper's cut-off (meant for A+B+C+D)", "--")):
+    cuts = [(best, "best cut-off here", "-")]
+    cuts += ([(4.75, "paper: benign below", "--"), (5.45, "paper: melanoma above", ":")] if has_d
+             else [(4.75, "paper's cut-off (meant for A+B+C+D)", "--")])
+    for thr, name, ls in cuts:
         sens, spec = (t[y] >= thr).mean(), (t[~y] < thr).mean()
         ax5.axvline(thr, color=INK, ls=ls, lw=1.2)
         ax5.text(thr, top * 1.01, f"{thr:.2f}", color=INK, fontsize=8.5, ha="center", va="bottom")
-        notes.append(f"{'solid' if ls == '-' else 'dashed'} line = {name} {thr:.2f}: "
+        notes.append(f"{dict([('-', 'solid'), ('--', 'dashed'), (':', 'dotted')])[ls]} line = {name} {thr:.2f}: "
                      f"catches {sens:.0%} of melanomas, clears {spec:.0%} of benign")
     ax5.set_ylim(0, top)
-    ax5.set_xlabel("TDS_ABC = 1.3 A + 0.1 B + 0.5 C   (higher = more suspicious)", color=INK2, fontsize=9)
+    ax5.set_xlabel(("TDS = 1.3 A + 0.1 B + 0.5 C + 0.5 D" if has_d else "TDS_ABC = 1.3 A + 0.1 B + 0.5 C")
+                   + "   (higher = more suspicious)", color=INK2, fontsize=9)
     ax5.set_ylabel("% of group", color=INK2, fontsize=9)
-    ax5.set_title("Combined score", loc="left", color=INK, fontsize=11, weight="bold", pad=52)
-    ax5.text(0, 1.05, f"AUC {auc(y, t):.2f}  (C_tight version: {auc(y, df['TDS_ABC_tight']):.2f})\n"
+    ax5.set_title("Total dermoscopy score" if has_d else "Combined score", loc="left",
+                  color=INK, fontsize=11, weight="bold", pad=64 if has_d else 52)
+    extra = (f"without D: {auc(y, df['TDS_ABC']):.2f}" if has_d
+             else f"C_tight version: {auc(y, df['TDS_ABC_tight']):.2f}")
+    ax5.text(0, 1.05, f"AUC {auc(y, t):.2f}  ({extra})\n"
              + "\n".join(notes), transform=ax5.transAxes, color=INK2, fontsize=8.5, va="bottom")
     ax5.legend(frameon=False, fontsize=9, loc="upper left")
     style(ax5)
@@ -131,7 +155,10 @@ def main():
     # --- AUC ranking ------------------------------------------------------
     ax6 = fig.add_subplot(bottom[1])
     feats = [(c, n, kind) for c, n, kind in AUC_FEATURES if c in df.columns]
-    vals = [auc(y, df[c]) for c, _, _ in feats]
+    res = [auc_dir(y, df[c]) for c, _, _ in feats]
+    vals = [a for a, _ in res]
+    feats = [(c, n + ("  (lower in melanoma)" if flip else ""), kind)
+             for (c, n, kind), (_, flip) in zip(feats, res)]
     order = np.argsort(vals)
     ypos = np.arange(len(order))
     colours = ["#2a78d6" if feats[i][2] == "score" else "#86b6ef" for i in order]
@@ -145,13 +172,15 @@ def main():
     ax6.set_xlabel("AUC  (0.5 = coin flip, 1.0 = perfect)", color=INK2, fontsize=9)
     ax6.set_title("Which measures separate melanoma from benign?", loc="left",
                   color=INK, fontsize=11, weight="bold", pad=20)
-    ax6.text(0, 1.02, "dark = final scores, light = underlying raw measures",
+    ax6.text(0, 1.02, "dark = final scores, light = underlying raw measures; "
+             "AUC shown as separation strength",
              transform=ax6.transAxes, color=INK2, fontsize=8.5, va="bottom")
     style(ax6)
     ax6.yaxis.grid(False)
     ax6.xaxis.grid(True, color=GRID, lw=0.8)
 
-    fig.suptitle(f"ABC features (Kasmi & Mokrani 2016, no D) on {len(df)} lesions "
+    fig.suptitle(f"{'ABCD' if has_d else 'ABC'} features (Kasmi & Mokrani 2016"
+                 f"{'' if has_d else ', no D'}) on {len(df)} lesions "
                  f"({nb} benign, {nm} malignant), masks: {args.method}",
                  x=0.06, ha="left", color=INK, fontsize=14, weight="bold")
     out = OUTPUT_DIR / f"abc_summary_{args.method}.png"

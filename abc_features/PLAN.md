@@ -131,3 +131,13 @@ Step 7 decides between them using the full set.
 
 ## Optional Step 9: Compare segmentation methods
 > Step 9: Run `extract_abc.py --method` for `selected` and `otsu` as well. Compare the AUCs against `ensemble` to see how much mask quality affects A and B.
+
+---
+
+## Added later: feature D (§4.4)
+D was out of scope at first and was added afterwards on request. It lives in `abcfeat/structures.py`, and `check_d.py` checks it on a sample. `extract_abc.py` now also writes `D`, the full `TDS` (1.3A + 0.1B + 0.5C + 0.5D) and `TDS_class`, which applies the paper's cut-offs 4.75 and 5.45.
+
+D = pigment network (0/1) + blue-white veil (0/1) + geometry score (0, 2 or 3). Interpretation choices, documented in the module docstring:
+- **Network:** a lesion counts as having a network if at least 10% of its blocks do; the paper gives no rule for this. It runs on the image before the 11×11 median filter.
+- **Veil:** the Fig. 10 tree is read as F3 > 0.2 and −180 < F10 ≤ −30.
+- **Asymmetry index:** the non-overlapping area is taken as the XOR with the mirrored mask.
