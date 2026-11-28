@@ -18,3 +18,5 @@ __pycache__/
 actual_mask_diagnostics/
 fov_diagnostics/
 valid_region_diagnostics/
+
+abc_features/output/figures/
