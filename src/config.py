@@ -3,9 +3,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-RAW_DIR = PROJECT_ROOT / "Images"
-OUT_DIR = PROJECT_ROOT / "preprocessed"
-OUT_NO_CLAHE_DIR = PROJECT_ROOT / "preprocessed_no_clahe"
+RAW_DIR = PROJECT_ROOT / "Images_2018"
+OUT_DIR = PROJECT_ROOT / "2018_preprocessed"
+OUT_NO_CLAHE_DIR = PROJECT_ROOT / "2018_preprocessed_no_clahe"
 REPORTS_DIR = PROJECT_ROOT / "reports"
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 

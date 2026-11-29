@@ -10,6 +10,7 @@ segs/
 segmentation_5000_images/
 candidates/
 delete_backup_csv/
+Images_2018/
 
 # Python / Virtual Environment
 .venv/
